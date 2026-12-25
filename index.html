@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>NFC Tag Reader & Writer</title>
+  <title>NFC Tag Reader, Writer & Clear</title>
   <style>
     :root {
       --bg: #f4f6f8;
@@ -125,11 +125,11 @@
 
     .mode-btn {
       flex: 1;
-      padding: 9px;
+      padding: 9px 6px;
       border: 1px solid var(--border);
       background: #ffffff;
       border-radius: 8px;
-      font-size: 0.85rem;
+      font-size: 0.82rem;
       font-weight: 600;
       cursor: pointer;
       color: var(--text);
@@ -141,14 +141,24 @@
       border-color: #111827;
     }
 
-    .write-panel {
+    .write-panel, .clear-panel {
       display: none;
       flex-direction: column;
       gap: 8px;
     }
 
-    .write-panel.visible {
+    .write-panel.visible, .clear-panel.visible {
       display: flex;
+    }
+
+    .clear-info {
+      font-size: 0.82rem;
+      color: #991b1b;
+      background: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 8px;
+      padding: 10px;
+      line-height: 1.4;
     }
 
     label {
@@ -157,7 +167,7 @@
       color: var(--muted);
     }
 
-    select, input[type="text"], textarea {
+    select, input[type="text"] {
       width: 100%;
       padding: 10px;
       border: 1px solid var(--border);
@@ -197,6 +207,7 @@
     <div class="mode-switch">
       <button type="button" id="modeRead" class="mode-btn selected">Baca Tag</button>
       <button type="button" id="modeWrite" class="mode-btn">Tulis Tag</button>
+      <button type="button" id="modeClear" class="mode-btn">Hapus Tag</button>
     </div>
 
     <div id="writePanel" class="write-panel">
@@ -207,6 +218,12 @@
       </select>
       <label for="recordValue">Isi Data</label>
       <input type="text" id="recordValue" placeholder="Masukkan teks atau https://...">
+    </div>
+
+    <div id="clearPanel" class="clear-panel">
+      <div class="clear-info">
+        Mode ini akan menimpa isi tag NFC menjadi record kosong (<em>empty</em>). Hanya berfungsi pada tag yang belum dikunci permanen.
+      </div>
     </div>
 
     <div class="controls">
@@ -220,7 +237,7 @@
     </div>
 
     <p class="note">
-      Hanya mendukung pembacaan dan penulisan format NDEF (teks/URL) di Chrome Android melalui HTTPS atau localhost.
+      Hanya mendukung pembacaan, penulisan, dan pengosongan format NDEF di Chrome Android melalui HTTPS atau localhost.
     </p>
   </div>
 
@@ -228,7 +245,9 @@
     const statusBadge = document.getElementById('statusBadge');
     const modeReadBtn = document.getElementById('modeRead');
     const modeWriteBtn = document.getElementById('modeWrite');
+    const modeClearBtn = document.getElementById('modeClear');
     const writePanel = document.getElementById('writePanel');
+    const clearPanel = document.getElementById('clearPanel');
     const recordType = document.getElementById('recordType');
     const recordValue = document.getElementById('recordValue');
     const startBtn = document.getElementById('startBtn');
@@ -248,23 +267,23 @@
       stopBtn.disabled = !active;
       modeReadBtn.disabled = active;
       modeWriteBtn.disabled = active;
+      modeClearBtn.disabled = active;
       statusBadge.textContent = active ? 'NFC Aktif' : 'Standby';
       statusBadge.classList.toggle('active', active);
     }
 
-    modeReadBtn.addEventListener('click', () => {
-      currentMode = 'read';
-      modeReadBtn.classList.add('selected');
-      modeWriteBtn.classList.remove('selected');
-      writePanel.classList.remove('visible');
-    });
+    function selectMode(mode) {
+      currentMode = mode;
+      modeReadBtn.classList.toggle('selected', mode === 'read');
+      modeWriteBtn.classList.toggle('selected', mode === 'write');
+      modeClearBtn.classList.toggle('selected', mode === 'clear');
+      writePanel.classList.toggle('visible', mode === 'write');
+      clearPanel.classList.toggle('visible', mode === 'clear');
+    }
 
-    modeWriteBtn.addEventListener('click', () => {
-      currentMode = 'write';
-      modeWriteBtn.classList.add('selected');
-      modeReadBtn.classList.remove('selected');
-      writePanel.classList.add('visible');
-    });
+    modeReadBtn.addEventListener('click', () => selectMode('read'));
+    modeWriteBtn.addEventListener('click', () => selectMode('write'));
+    modeClearBtn.addEventListener('click', () => selectMode('clear'));
 
     startBtn.addEventListener('click', async () => {
       if (!('NDEFReader' in window)) {
@@ -293,12 +312,16 @@
               return;
             }
             for (const record of message.records) {
+              if (record.recordType === 'empty') {
+                addLog('Tipe: empty | Tag sudah dikosongkan.');
+                continue;
+              }
               const decoder = new TextDecoder(record.encoding || 'utf-8');
               const data = record.data ? decoder.decode(record.data) : '(kosong)';
               addLog(`Tipe: ${record.recordType} | Isi: ${data}`);
             }
           }, { signal: abortController.signal });
-        } else {
+        } else if (currentMode === 'write') {
           const val = recordValue.value.trim();
           if (!val) {
             addLog('Isi data terlebih dahulu sebelum menulis.');
@@ -312,6 +335,14 @@
           }, { signal: abortController.signal });
 
           addLog(`Berhasil menulis ${recordType.value}: "${val}"`);
+          setActiveState(false);
+        } else if (currentMode === 'clear') {
+          addLog('Mode hapus aktif. Tempelkan tag NFC yang ingin dikosongkan...');
+          await ndef.write({
+            records: [{ recordType: 'empty' }]
+          }, { signal: abortController.signal });
+
+          addLog('Berhasil mengosongkan data NDEF pada tag.');
           setActiveState(false);
         }
       } catch (err) {
